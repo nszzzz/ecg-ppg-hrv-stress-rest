@@ -1,0 +1,10 @@
+# Keep measurements, filename mappings and derived participant data local.
+/data/
+/src/*.csv
+/reports/quality_control/
+
+# Local Python and notebook state
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
