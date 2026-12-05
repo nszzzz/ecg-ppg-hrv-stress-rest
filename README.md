@@ -1,5 +1,18 @@
 # BSP 2026 · ECG and PPG under rest and stress
 
+## Automatically clean all measurements
+
+From the project root, run:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m src.preprocessing
+```
+
+The second command loads every measurement, filters the two raw waveforms independently and saves one review CSV per recording in `data/cleaned/automatic/`. Run it directly after adding a new raw CSV. A rerun regenerates the automatic files. Keep any later manual decisions separately.
+
+Each output includes the original numeric channels, recording ID, sample index, elapsed time, export grid rate and two new columns, `ecg_clean_mv` and `ppg_clean_v`. The time axis and raw signals allow direct comparison in a future GUI. `ecg_status` and `ppg_status` distinguish filtered interiors, filter edges, missing inputs and runs too short to filter. All files carry a method version and an initial review status of `unreviewed`. [Filter settings and validation](docs/automatic_cleaning.md)
+
 ## Load all measurements
 
 Place the measurement CSVs in `data/raw/`. From the project root, run:
@@ -28,6 +41,6 @@ The intended sequence is one minute of rest, one minute of computerized Stroop s
 
 ## Continuing the project
 
-The implemented step is automatic loading. Next, a shared cleaning routine can consume the returned recordings. A review GUI can then step through them one at a time, show the raw and cleaned signals together, and identify recordings that need a targeted correction.
+Automatic loading and cleaning are implemented. The next step is a review GUI that reads the automatic CSVs, shows raw and cleaned signals together and records which measurements need a targeted correction.
 
-Keep original CSVs and their filename mapping in `data/raw/`. Later stages will write cleaned signals to `data/cleaned/` and reviewed interval tables to `data/analysis_ready/` for the HRV/PRV analysis. To verify the loader, run `python -m unittest discover -s tests -v`.
+Keep original CSVs and their filename mapping in `data/raw/`. A later stage will write reviewed interval tables to `data/analysis_ready/` for the HRV/PRV analysis. To verify loading and cleaning, run `python -m unittest discover -s tests -v`.
