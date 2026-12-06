@@ -1,128 +1,98 @@
-# BSP 2026 · ECG and PPG under rest and stress
+# BSP · ECG–PPG preprocessing under rest and stress
 
-## Project overview
+**Purpose.** Compare variability in electrical heartbeat timing (ECG RR intervals) with variability in peripheral pulse timing (PPG PP intervals). One notebook handles cleaning decisions. Two scripts prepare peak review and export validated intervals. A human must approve the cleaning and verify the beats. Statistical analysis belongs to the analysis team.
 
-We study how beat-to-beat variability changes under Stroop stress and how closely two measurements agree within the same recording. ECG records electrical activity. Its R peaks define the RR intervals used for heart rate variability (HRV). PPG records peripheral pulse waves. Its systolic peaks define the pulse-to-pulse (PP) intervals used for pulse rate variability (PRV). Changes in pulse arrival delay and signal artifacts can affect agreement.
+## Protocol and recordings
 
-**Phase 2 provides recording intake and validation.** Run `python bsp.py` to inspect the exported timeline and channel coverage. The interactive filter comparison, approval workflow and final interval export are planned. Earlier waveforms and candidate peaks are provisional research artifacts.
+Rest is [0,60) s, computerized Stroop stress is [60,120) s and recovery is [120,180) s, relative to verified recording start. Stroop stimuli occurred approximately every 0.9 s. Preserve post-protocol samples on the original timeline. The five local CSVs have private original-name mappings in `data/raw/provenance.json` and stable IDs `recording_01` through `recording_05`. All start at zero on a shared 1,000-row/s export grid. Native acquisition rates, intersensor delays, calibration and upstream filter settings remain undocumented. Recording 04 has PPG through 99.589 s. Its ECG continues through recovery.
 
-## Experimental protocol
+## Repository
 
-| Phase | Seconds from verified start | Task |
-|---|---|---|
-| REST | [0, 60) | Rest |
-| STRESS | [60, 120) | Computerized Stroop, stimuli approximately every 0.9 s |
-| RECOVERY | [120, 180) | Recovery |
+| File or directory | Purpose |
+|---|---|
+| `01_cleaning_review.ipynb` | Select signals, inspect four synchronized plots and approve a cleaning version |
+| `02_peak_detection.py` | Detect candidates, prepare biopeaks inputs and initialize an unreviewed decision log |
+| `03_export.py` | Import reviewed peaks, validate consecutive intervals and write the handoff |
+| `workflow_io.py` | Shared source, version, checksum and time-grid checks used by both scripts |
+| `requirements.txt`, `.gitignore` | Hash-pinned Windows notebook/processing environment and private-file exclusions |
+| `data/raw/` | Original semicolon-delimited CSVs, decimal commas, provenance and acquisition records |
+| `data/cleaned/<id>/<version>/` | Paired approved waveforms and metadata |
+| `data/peaks_auto/<id>/<version>/` | Immutable candidates and editor inputs |
+| `data/peaks_reviewed/<id>/<version>/` | Human-edited peaks and review decisions |
+| `data/analysis_ready/<id>/<version>/<revision>/` | Interval audit, usable subset and QC snapshot |
 
-Keep samples after 180 s on the original timeline, outside the three phases. The five current files start at zero on a shared 1,000-row/s export grid. Native sensor rates, calibration and hardware delays remain undocumented. Recording 04 has PPG through 99.589 s. Its recovery has no paired pulse data, and its stress coverage is partial. Availability alone cannot establish beat quality. [Measurement inventory](docs/data_description.md)
+Earlier local outputs and review annotations remain in place. Historical implementation files and the previous notebook are preserved privately under `reports/`. Keep data and recovery folders in the study backup. They are ignored by Git.
 
-## Repository structure
-
-```text
-bsp.py                       student entry point
-requirements.txt             hash-pinned Windows wheels
-src/data_loader.py           raw CSV discovery, parsing and schema checks
-src/preprocessing.py         existing SciPy reference filters
-src/peak_pilot.py            existing NeuroKit2 candidate detector
-tests/                       loader, filter and detector tests
-docs/data_description.md     inventory, timing evidence and acquisition questions
-docs/automatic_cleaning.md   baseline filter design and checks
-data/raw/                    private originals and provenance.json
-data/cleaned/automatic/      previous provisional cleaned CSVs
-reports/quality_control/     private detection, review and recovery artifacts
-```
-
-The future interface and notebook will import these shared processing functions. Add modules when there is a tested feature to put in them. The old desktop editor was retired. Its uncommitted source, tests, launcher, setup pins and operating guide were archived locally in `reports/quality_control/pre-redesign-source.zip`. Use a separate working directory if inspecting the archived version. Keep existing review files and the original cleaned inputs together.
-
-## Installation and first run
+## Installation and launch
 
 On the project computer, open PowerShell:
 
 ```powershell
 cd C:\PPKE\BSP
-python bsp.py
+.\.venv\Scripts\jupyter-lab.exe 01_cleaning_review.ipynb
 ```
 
-On a new Windows x64 computer with 64-bit CPython 3.12, first run these commands from the project directory:
+For a new Windows x64 installation, install 64-bit CPython 3.12 and run these commands from the project root first:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple -r requirements.txt
 .\.venv\Scripts\python.exe -m pip check
-python bsp.py
 ```
 
-The launcher selects the local environment. Expect each recording ID, elapsed time range, first-to-last span, inferred export grid, gap count, last observed sample per channel and phase coverage. The complete report replaces `reports/quality_control/intake.json` atomically after scanning the batch. A missing environment, empty directory, unknown header, malformed row or invalid timestamp produces an error. Resolve the cause against the original export. Keep the original file intact.
+Verified environment versions include NumPy 2.2.4, pandas 2.2.3, SciPy 1.15.2, NeuroKit2 0.2.12, Matplotlib 3.10.1, JupyterLab 4.6.7 and ipywidgets 8.1.9. The project computer also has biopeaks 1.4.4. Biopeaks runs as an external program; the main requirements file has no biopeaks or Qt dependency. On another computer use the official biopeaks release or a separate environment supported by its release. [Jupyter installation](https://jupyter.org/install) · [biopeaks releases](https://github.com/JanCBrammer/biopeaks/releases)
 
-## Processing workflow
+## 1 · Approve the signals
 
-**Raw → filter review → approved cleaned signal → automatic peaks → manual peak review → interval validation → analysis-ready handoff.**
+1. Place an original recording in `data/raw/` using a fresh ID. Compare SHA-256 and byte count with the original, record its mapping in the private manifest and preserve acquisition metadata. Future recordings need the same structure and a verified elapsed-time origin. Rerun the notebook to discover added files.
+2. Select the project kernel and **Run → Run All Cells**. Choose a recording. Use **Previous**, **Next** or the window slider to inspect ten seconds at a time. The four panels show original ECG, selected ECG, reference PPG and selected PPG on the same elapsed-time axis. Each panel has its own amplitude scale. The reference selector shows the upper envelope, acquisition voltage or device pulse waveform.
+3. Choose ECG and PPG methods independently. **Device output** defaults to `ECG_Filtre_mV` and `Signal_PPG_V` unchanged. The manufacturer/application processing is unknown. The rapidly alternating `Tension_Brute_PPG_V` and the upper envelope are reference channels. PPG alternatives filter the device pulse waveform.
+4. Inspect all three phases. NeuroKit ECG uses raw ECG, a fifth-order 0.5 Hz high-pass and 50 Hz powerline smoothing. SciPy ECG uses a fourth-order 0.5–35 Hz Butterworth bandpass with a 50 Hz notch (Q=30) when below Nyquist. NeuroKit Elgendi PPG uses a second-order 0.5–8 Hz bandpass; the narrower SciPy comparison uses 0.5–5 Hz. All additional filters operate on full continuous valid runs. Two-second edge margins are flagged; runs of four seconds or less have no filtered interior. Smoother signals can shift a local peak. Compare timing and morphology.
+5. Enter notes and click **Approve & Save**. Copy the version path printed below the button. The button saves the selected waveforms as one version; a missing channel stays missing. Approval applies to the processing choice. Clear notebook outputs before committing or sharing.
 
-### How to process a recording
+## 2 · Detect peaks and review in biopeaks
 
-1. **Add a raw recording.** Copy the export to `data/raw/` under a fresh ID such as `recording_06.csv`. Compare SHA-256 values using `Get-FileHash -Algorithm SHA256 <path>` on both copies. Append its original path, current path, byte count and checksum to the private provenance manifest. Preserve acquisition settings and participant/group metadata privately.
-2. **Check intake.** Run `python bsp.py load`. The loader accepts semicolon-delimited CSV, decimal commas and empty channel fields. It validates timestamps and required columns. Read present/expected samples per channel in each 60-second phase. The denominator includes absent timestamps and uncovered portions of a short recording. Rows at 180 s and later count only toward whole-recording totals. A nonzero start blocks phase reporting until its origin is confirmed. An irregular grid or malformed file appears as an error while other files are still checked. Any blocked file returns a nonzero exit code. Counts quantify available waveform samples; physiological quality requires review.
-3. **Launch the Streamlit/Plotly cleaner and select ECG or PPG. Planned – not yet implemented.** Select the recording and inspect its duration, sampling evidence and channel status.
-4. **Inspect ten-second windows and compare filters. Planned – not yet implemented.** Navigate, select times and zoom on aligned raw and filtered traces. Apply each candidate method once per continuous valid run before displaying its windows. Check timing, noise, morphology and filter edges across the recording.
-5. **Approve a channel's filter. Planned – not yet implemented.** Save a new version containing exact parameters, grid, input identity, software versions, decision and optional reviewer notes. Previews remain provisional. A changed filter requires a new peak review.
-6. **Detect peaks on the approved signal. Planned – not yet implemented.** Reuse the detector prototype. Keep original indices, times, filter/detector provenance and diagnostics. Review ECG and PPG independently.
-7. **Open the Systole editor, correct peaks and mark unusable spans. Planned – not yet implemented.** Evaluate the official distribution and editor on real signals before adopting it. Verify load, edit, save and reimport against original sample indices, seconds and bad-segment endpoints, including the missing PPG tail. Retain the original candidates and save reviewer edits separately. A pulse without a discernible fiducial requires an exclusion.
-8. **Validate and export RR/PP intervals. Planned – not yet implemented.** Require trustworthy consecutive endpoints and verified timing. Flag boundary crossings, gaps, uncertain beats and excluded spans. Retain excluded intervals and reasons in the audit output. Produce an approved subset and channel/phase QC summaries.
+Run one command below. Omit the recording ID to process all paired approvals. The scripts use the latest paired cleaning version for each recording. Older single-channel experiments are outside this workflow.
 
-### Acquisition metadata
+```powershell
+.\.venv\Scripts\python.exe 02_peak_detection.py recording_04
+.\.venv\Scripts\python.exe 02_peak_detection.py
+```
 
-When documented by the acquisition system, store native channel rates in an optional sibling file such as `data/raw/recording_06.metadata.json` with fields such as `{"ecg_native_hz": 250}`. Omit unknown fields. Rates must be positive finite numbers. These are operator-supplied values. The exported time grid is estimated independently from timestamp steps. It cannot establish hardware synchronization, calibration or device delay. Each gap in the JSON report lists the observed timestamps on either side and the inferred number of missing grid positions. No values are filled in.
+ECG uses NeuroKit2's neurokit R detector; PPG uses Elgendi systolic peaks. Automatic artifact correction is disabled. Missing rows, timestamp breaks and filter edges interrupt detection. Constant spans, spans under ten seconds, detector failures or runs with no peaks are reported for manual inspection. Check the printed directories and the export frequency. Rerunning reuses the verified bundle and preserves review files.
 
-### Adding new recordings
+1. Launch the external editor (on this computer: `.\.venv\Scripts\biopeaks.exe`). Choose ECG and single-file mode. Select **biosignal → load → Custom**. Open `ecg_signal.csv` in the printed automatic folder. Set biosignal column **2**, header rows **1**, delimiter **comma**, and sampling rate to the printed export grid in Hz. Column 1 is the grid position. Missing grid points have empty signal values.
+2. Select **peaks → load** and open the adjacent `ecg_peaks.csv`. Enable **editable**, click the signal plot, zoom and inspect the whole recording. Hover and press **D** to delete or **A** to add a clearly identifiable extremum. To move a point, delete and add it. Keep the continuous timeline; biopeaks segmentation resets the origin.
+3. **peaks → save** the result as `ecg_reviewed.csv` in the printed **reviewed** folder. Repeat in PPG mode using `ppg_signal.csv`, `ppg_peaks.csv` and `ppg_reviewed.csv`. Judge the systolic maximum on the PPG signal. ECG and PPG peaks need not coincide. [Official editor guide and CSV format](https://jancbrammer.github.io/biopeaks/user_guide.html)
+4. Open the generated `review.json`. Record every questionable stretch, missed or unidentified beat in the appropriate channel's `exclusions`, e.g. an object with `start_s`, `end_s`, and a specific `reason`. Use elapsed seconds, inclusive start and exclusive end. Document unusable phases in the same way. Leave uninspected channels `unreviewed`; use `rejected` with a reason in `notes` for an entirely unusable channel.
+5. For a channel you verified, confirm every remaining adjacent pair represents consecutive physiological beats outside the exclusions. Equal peak counts or plausible intervals alone cannot establish this. Use `partial` with exclusions or `approved`, then set `consecutive_beats_verified` to true. Run the following command and paste the corresponding hash into that channel's `reviewed_sha256` after confirming file, recording and version. Retain the automatically supplied identity fields. Repeat after any further edit.
 
-Repeat steps 1 and 2 for each of the approximately six expected measurements. Discovery uses the CSV filename stem. Keep IDs stable and unique. Do not infer participant identity or study group from the filename. Later stages become available according to the status table below.
+```powershell
+.\.venv\Scripts\python.exe 03_export.py recording_04 --hashes
+```
 
-## Filtering methodology and manual review
+## 3 · Export and hand off
 
-The retained baseline uses a fourth-order 0.5–35 Hz ECG Butterworth bandpass and a 50 Hz notch (Q = 30) when supported by the grid. PPG uses a second-order 0.5–8 Hz Butterworth bandpass. Filtering each continuous run forward and backward reduces systematic interior delay. It can still shift individual waveform maxima. Gaps divide runs, and the two-second edge regions carry flags. A ten-second display boundary must never introduce a new filtering boundary. [Settings, limitations and verification](docs/automatic_cleaning.md)
+```powershell
+.\.venv\Scripts\python.exe 03_export.py recording_04
+.\.venv\Scripts\python.exe 03_export.py
+```
 
-The detector prototype uses NeuroKit2's neurokit ECG method and Elgendi PPG method in eligible filtered interiors. Low template similarity and unusual intervals flag candidates for review. These thresholds need comparison with human annotations. Historical manual CSVs use seconds from the original recording start. No migration to Systole or new approval has taken place. [ECG detector](https://neuropsychology.github.io/NeuroKit/_modules/neurokit2/ecg/ecg_peaks.html) · [PPG detector](https://neuropsychology.github.io/NeuroKit/_modules/neurokit2/ppg/ppg_peaks.html)
+The exporter loads the manual CSVs directly. It validates fingerprints, header, finite unique increasing times, on-grid sample correspondence, signal availability and review decisions. A cleaning change starts a new version and requires fresh detection and review. A channel can proceed independently of a rejected or pending partner.
+
+For each adjacent reviewed pair, the exporter checks the **whole interval**, including both endpoint samples, for missing signal, timestamp gaps, filter exclusions or overlap with a human exclusion. Phase crossings and post-protocol intervals are excluded. Both timestamps and the reason remain in the audit. If a reviewed CSV has an invalid endpoint, correct or exclude the problem in the editor and update the review. No participant final data are generated until a human completes review.
+
+**For the analysis team:** use only `approved_intervals.csv` from the exact current revision printed by the exporter. Previous snapshots remain as historical evidence, including after a review is revoked. Read the matching `quality.json` for channel coverage decisions. Do not reconnect intervals across discarded rows or compute successive-difference metrics across separate stretches. Use common usable times for paired comparisons. Calculate mean HR, SDNN, RMSSD and other justified metrics downstream. Report duration and accepted beat counts for each short 60-second phase.
 
 ## Data dictionary
 
-| Files | Important fields and units | Meaning |
-|---|---|---|
-| Raw CSV and provenance | Elapsed seconds, voltage columns labeled mV/V, original/current paths, bytes, SHA-256 | Original measurement and private custody record |
-| Historical cleaned CSV | Recording ID, zero-based sample index, time in s, raw and cleaned channels, export grid in Hz, channel status | Automatic baseline. Status distinguishes filtered interior, filter edge, missing input and too-short run. |
-| Peak candidate JSON | Cleaned-input checksum, detector version/method, peak indices, similarity and warning spans | Provisional detections |
-| Historical biopeaks version folder | Automatic and saved manual ECG/PPG CSVs contain a peaks column in seconds. Flags and exclusions contain channel, inclusive start, exclusive end and reason. | Preserve source version and both peak lists. Completion markers record editor progress. Earlier notes may also be in review.sqlite3. |
-| Approved interval tables and QC summary | Planned fields include recording, phase, channel, start/end in s, duration in ms, usability, exclusion reason, processing and review versions | Future validated export |
+- **Cleaning.** `signal.csv` contains original zero-based `sample_index`, absolute elapsed `time_s`, selected `ecg` (instrument-labeled mV), `ppg` (V), and per-channel `ecg_status`/`ppg_status`. Values are `available` for unchanged device data, `filtered` for newly filtered interiors, `filter_edge`, `too_short` or `missing_input`. The latter two retain empty waveform values. `approval.json` stores recording ID, version, original filename, approval status/time/notes, raw and cleaned SHA-256, measured grid, unknown native rates, software versions, per-channel method/source/additional-filter flag and parameters, flagged regions and timestamp breaks. Region times are seconds; gap entries give the surrounding observed times.
+- **Detection.** Each `*_detections.csv` contains recording ID, channel, original row index, elapsed seconds, method, grid Hz and artifact-correction setting. Each editor signal has `grid_index,signal`; inserted grid positions contain blanks. Each candidate or manual peak CSV has one `peaks` column in seconds. Use the original elapsed times for interval calculations. `detection.json` binds cleaning metadata, NeuroKit version, warning ranges/reasons and automatic file hashes.
+- **Review.** `review.json` binds recording ID and cleaning version to the detection manifest hash. Each channel records status, consecutive-beat confirmation, hash of the exact reviewed CSV, exclusion ranges/reasons and notes. A peak CSV alone contains no recording identity. The reviewer must open and save it under the correct version.
+- **Intervals.** `interval_audit.csv` contains `recording_id,cleaning_version,channel,interval_type,start_index,end_index,start_s,end_s,duration_ms,phase,review_status,usable,exclusion_reason`. Indices identify reviewed endpoint peaks on original rows. RR and PP are independent. Duration is 1,000 times elapsed endpoint difference. Phases are REST, STRESS, RECOVERY, CROSSING or OUTSIDE. The approved CSV has identical columns restricted to usable rows. `quality.json` preserves recording/version, review hash, the full decisions and per-channel counts or pending/rejection notes.
 
-## For the analysis team
+## Methods and course deliverables
 
-There is currently no approved interval dataset to load. After Phase 6, use the approved RR or PP subset with its QC summary. Calculate mean HR, SDNN, RMSSD and other justified measures, compare phases and assess ECG–PPG agreement on overlapping usable data. Report duration and accepted beat count. The 60-second phases limit estimates of slower variability. Avoid bridging excluded regions by differencing a list after deleting rejected beats.
+[NeuroKit2 methods](https://doi.org/10.3758/s13428-020-01516-y) · [Elgendi PPG detection](https://doi.org/10.1371/journal.pone.0076585) · [SciPy forward/backward filtering](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.sosfiltfilt.html) · [biopeaks](https://jancbrammer.github.io/biopeaks/).
 
-## Development status and continuing the project next year
-
-| Phase | Status and next deliverable |
-|---|---|
-| 1 · Foundation | Active intake command, private data protection, retained scientific kernels and tests. |
-| 2 · Reliable loader | Implemented: discovery, parsing, export-grid and origin checks, gap details, channel coverage and optional native-rate metadata. |
-| 3 · Interactive cleaner | Planned – not yet implemented. Verify Streamlit/Plotly dependencies, compare documented NeuroKit2 and SciPy filters, record explicit channel approvals. |
-| 4 · Detection | Prototype exists. Planned – not yet implemented: bind detections and diagnostics to an approved filter version. |
-| 5 · Manual review | Planned – not yet implemented. Verify Systole editor and bad-segment round trip before selecting the integration. |
-| 6 · Exports | Planned – not yet implemented. Validate consecutive beats, fixed phases, exclusions and independent channel status. |
-| 7 · Reproducibility | Planned – not yet implemented. JupyterLab demonstration using the same functions, expanded regression tests and final handoff. |
-
-Reproduce intake using the pinned environment. Baseline versions include NumPy 2.2.4, pandas 2.2.3, SciPy 1.15.2 and NeuroKit2 0.2.12. Run the existing tests from the project root:
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-When changing methods, keep the old parameters and review artifacts, run regression tests and compare peak timing on real reviewed signals. Verify package publisher, release hashes, maintenance, documentation and Python compatibility before adopting new dependencies. The existing suite uses unittest. A switch to pytest and the notebook environment can be evaluated when needed.
-
-## References
-
-The measurement and filter documents above record dataset-specific evidence. The PPG method derives from [Elgendi et al. (2013)](https://doi.org/10.1371/journal.pone.0076585). The proposed editor will be evaluated against the [official Systole documentation](https://www.the-ecg.org/systole/) and [Legrand et al. (2022)](https://doi.org/10.21105/joss.03832).
-
-## Course requirements
-
-Developers maintain reproducible code, meaningful Git history, documentation and method/software citations (15 points). The team documents its measurements, reviews 5–10 publications and prepares a report of up to 20 pages (25 points) covering objectives, literature, methods, protocol, dataset, results/statistics, discussion, conclusions, references and repository link. Every member participates in the PowerPoint presentation of up to 10 minutes (10 points).
-
-Clarify the study design with the instructor. The recommendation is 10–15 measurements in at least two participant groups, or at least 10 participants with three measurements each. Three phases of one recording do not constitute three separate recordings.
+The group documents its own measurements, research question, protocol, preprocessing decisions and citations, reviews 5–10 research publications and maintains meaningful Git history. Code and documentation account for 15 points. The report (25 points, maximum 20 pages) includes objectives, literature, methods, measurement protocol, dataset, results/statistics, discussion, conclusions, references and repository link. Every team member participates in the PowerPoint presentation (10 points, at most 10 minutes). Clarify the study design with the instructor. The recommended configurations are 10–15 measurements in at least two groups or at least 10 participants with three recordings each. Three phases of one recording are conditions within that measurement.
