@@ -1,10 +1,14 @@
 """Load every ECG/PPG measurement in data/raw into memory."""
 
 import csv
+import json
 import math
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
+
+from .validation import recording_report
 
 RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
 COLUMNS = {
@@ -65,26 +69,63 @@ def load_recording(path: str | Path) -> pd.DataFrame:
     return samples
 
 
-def load_recordings(raw_dir: str | Path = RAW_DIR) -> dict[str, pd.DataFrame]:
-    """Return all CSVs in filename order, keyed by their filename stems."""
+def recording_paths(raw_dir):
     directory = Path(raw_dir)
     paths = sorted(path for path in directory.iterdir()
                    if path.is_file() and path.suffix.lower() == ".csv")
     if not paths:
         raise FileNotFoundError(f"No measurement CSV files found in {directory}")
-    recordings = {}
+    if len({path.stem for path in paths}) != len(paths):
+        raise ValueError("Duplicate recording ID in raw directory")
+    return paths
+
+
+def load_recordings(raw_dir: str | Path = RAW_DIR) -> dict[str, pd.DataFrame]:
+    """Return all CSVs in filename order, keyed by their filename stems."""
+    return {path.stem: load_recording(path) for path in recording_paths(raw_dir)}
+
+
+def validate_directory(raw_dir, destination):
+    results = {}
+    paths = recording_paths(raw_dir)
     for path in paths:
-        if path.stem in recordings:
-            raise ValueError(f"Duplicate recording ID in {directory}: {path.stem}")
-        recordings[path.stem] = load_recording(path)
-    return recordings
+        try:
+            sidecar = path.with_suffix(".metadata.json")
+            metadata = json.loads(sidecar.read_text(encoding="utf-8-sig")) if sidecar.exists() else None
+            results[path.stem] = recording_report(load_recording(path), metadata)
+        except (ValueError, OSError) as exc:
+            results[path.stem] = {"error": str(exc)}
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        temporary.write_text(json.dumps(results, indent=2, allow_nan=False), encoding="utf-8")
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return results
 
 
 def main() -> None:
-    recordings = load_recordings()
-    for name, samples in recordings.items():
-        print(f"{name}: {len(samples):,} rows")
-    print(f"Loaded {len(recordings)} recordings.")
+    destination = RAW_DIR.parents[1] / "reports" / "quality_control" / "intake.json"
+    results = validate_directory(RAW_DIR, destination)
+    for name, r in results.items():
+        if "error" in r:
+            print(f"{name}: BLOCKED | {r['error']}")
+            continue
+        print(f"{name}: {r['rows']:,} rows | {r['first_s']:g} to {r['last_s']:g} s | "
+              f"span {r['span_s']:g} s | export {r['export_grid_hz']:g} Hz | {len(r['gaps'])} gaps")
+        for ch, info in r["channels"].items():
+            print(f"  {ch.upper()}: {info['present_rows']} present, last sample {info['last_present_s']} s"
+                  f" | native rate: {r['native_hz'][ch] or 'unknown'} Hz")
+        for phase, channels in r["phases"].items():
+            print(f"  {phase}: " + " | ".join(f"{ch.upper()} {v['present']}/{v['expected']}"
+                                               for ch, v in channels.items()))
+        if not r["phases"]:
+            print(r["phase_status"])
+    print(f"Report: {destination}")
+    if any("error" in r or not r["phases"] for r in results.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

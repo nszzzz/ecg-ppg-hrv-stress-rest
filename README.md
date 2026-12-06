@@ -4,7 +4,7 @@
 
 We study how beat-to-beat variability changes under Stroop stress and how closely two measurements agree within the same recording. ECG records electrical activity. Its R peaks define the RR intervals used for heart rate variability (HRV). PPG records peripheral pulse waves. Its systolic peaks define the pulse-to-pulse (PP) intervals used for pulse rate variability (PRV). Changes in pulse arrival delay and signal artifacts can affect agreement.
 
-**Phase 1 is the foundation.** Run `python bsp.py` to check and list the raw files. The interactive filter comparison, approval workflow and final interval export are planned. Earlier waveforms and candidate peaks are provisional research artifacts.
+**Phase 2 provides recording intake and validation.** Run `python bsp.py` to inspect the exported timeline and channel coverage. The interactive filter comparison, approval workflow and final interval export are planned. Earlier waveforms and candidate peaks are provisional research artifacts.
 
 ## Experimental protocol
 
@@ -52,7 +52,7 @@ py -3.12 -m venv .venv
 python bsp.py
 ```
 
-The launcher selects the local environment. Expect one recording ID and row count per CSV and a final total. A missing environment, empty directory, unknown header, malformed row or invalid timestamp produces an error. Resolve the cause against the original export. Keep the original file intact.
+The launcher selects the local environment. Expect each recording ID, elapsed time range, first-to-last span, inferred export grid, gap count, last observed sample per channel and phase coverage. The complete report replaces `reports/quality_control/intake.json` atomically after scanning the batch. A missing environment, empty directory, unknown header, malformed row or invalid timestamp produces an error. Resolve the cause against the original export. Keep the original file intact.
 
 ## Processing workflow
 
@@ -61,13 +61,17 @@ The launcher selects the local environment. Expect one recording ID and row coun
 ### How to process a recording
 
 1. **Add a raw recording.** Copy the export to `data/raw/` under a fresh ID such as `recording_06.csv`. Compare SHA-256 values using `Get-FileHash -Algorithm SHA256 <path>` on both copies. Append its original path, current path, byte count and checksum to the private provenance manifest. Preserve acquisition settings and participant/group metadata privately.
-2. **Check intake.** Run `python bsp.py load`. The loader accepts semicolon-delimited CSV, decimal commas and empty channel fields. It validates timestamps and required columns. Read the reported ID and row count. A structured report of duration, grid gaps, coverage and missing acquisition metadata is **Planned – not yet implemented**.
+2. **Check intake.** Run `python bsp.py load`. The loader accepts semicolon-delimited CSV, decimal commas and empty channel fields. It validates timestamps and required columns. Read present/expected samples per channel in each 60-second phase. The denominator includes absent timestamps and uncovered portions of a short recording. Rows at 180 s and later count only toward whole-recording totals. A nonzero start blocks phase reporting until its origin is confirmed. An irregular grid or malformed file appears as an error while other files are still checked. Any blocked file returns a nonzero exit code. Counts quantify available waveform samples; physiological quality requires review.
 3. **Launch the Streamlit/Plotly cleaner and select ECG or PPG. Planned – not yet implemented.** Select the recording and inspect its duration, sampling evidence and channel status.
 4. **Inspect ten-second windows and compare filters. Planned – not yet implemented.** Navigate, select times and zoom on aligned raw and filtered traces. Apply each candidate method once per continuous valid run before displaying its windows. Check timing, noise, morphology and filter edges across the recording.
 5. **Approve a channel's filter. Planned – not yet implemented.** Save a new version containing exact parameters, grid, input identity, software versions, decision and optional reviewer notes. Previews remain provisional. A changed filter requires a new peak review.
 6. **Detect peaks on the approved signal. Planned – not yet implemented.** Reuse the detector prototype. Keep original indices, times, filter/detector provenance and diagnostics. Review ECG and PPG independently.
 7. **Open the Systole editor, correct peaks and mark unusable spans. Planned – not yet implemented.** Evaluate the official distribution and editor on real signals before adopting it. Verify load, edit, save and reimport against original sample indices, seconds and bad-segment endpoints, including the missing PPG tail. Retain the original candidates and save reviewer edits separately. A pulse without a discernible fiducial requires an exclusion.
 8. **Validate and export RR/PP intervals. Planned – not yet implemented.** Require trustworthy consecutive endpoints and verified timing. Flag boundary crossings, gaps, uncertain beats and excluded spans. Retain excluded intervals and reasons in the audit output. Produce an approved subset and channel/phase QC summaries.
+
+### Acquisition metadata
+
+When documented by the acquisition system, store native channel rates in an optional sibling file such as `data/raw/recording_06.metadata.json` with fields such as `{"ecg_native_hz": 250}`. Omit unknown fields. Rates must be positive finite numbers. These are operator-supplied values. The exported time grid is estimated independently from timestamp steps. It cannot establish hardware synchronization, calibration or device delay. Each gap in the JSON report lists the observed timestamps on either side and the inferred number of missing grid positions. No values are filled in.
 
 ### Adding new recordings
 
@@ -98,7 +102,7 @@ There is currently no approved interval dataset to load. After Phase 6, use the 
 | Phase | Status and next deliverable |
 |---|---|
 | 1 · Foundation | Active intake command, private data protection, retained scientific kernels and tests. |
-| 2 · Reliable loader | Basic parsing works. Planned – not yet implemented: verify origin, grid, duration, discontinuities, missing metadata and per-channel coverage in a recording-level report. Test recording 04 and invalid synthetic inputs. |
+| 2 · Reliable loader | Implemented: discovery, parsing, export-grid and origin checks, gap details, channel coverage and optional native-rate metadata. |
 | 3 · Interactive cleaner | Planned – not yet implemented. Verify Streamlit/Plotly dependencies, compare documented NeuroKit2 and SciPy filters, record explicit channel approvals. |
 | 4 · Detection | Prototype exists. Planned – not yet implemented: bind detections and diagnostics to an approved filter version. |
 | 5 · Manual review | Planned – not yet implemented. Verify Systole editor and bad-segment round trip before selecting the integration. |

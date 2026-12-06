@@ -8,6 +8,7 @@ import pandas as pd
 from scipy import signal
 
 from .data_loader import RAW_DIR, load_recordings
+from .validation import export_grid
 
 
 OUTPUT_DIR = RAW_DIR.parent / "cleaned" / "automatic"
@@ -15,21 +16,6 @@ METHOD_VERSION = "1.0"
 EDGE_SECONDS = 2.0
 ECG_BAND_HZ = (0.5, 35.0)
 PPG_BAND_HZ = (0.5, 8.0)
-
-
-def _export_grid(time):
-    """Estimate the export step and locate breaks without inserting timestamps."""
-    dt = np.diff(time)
-    if not len(dt) or not np.isfinite(time).all() or (dt <= 0).any():
-        raise ValueError("Filtering requires at least two finite, increasing timestamps")
-    step = np.median(dt)
-    multiples = np.rint(dt / step)
-    if (multiples < 1).any() or not np.allclose(dt / step, multiples, rtol=0, atol=1e-6):
-        raise ValueError("Uneven export timestamps: a regular time grid could not be established")
-    rate = 1.0 / dt[multiples == 1].mean()
-    if rate / 2 <= ECG_BAND_HZ[1]:
-        raise ValueError("Export grid too slow for the 35 Hz ECG cutoff")
-    return rate, np.flatnonzero(multiples > 1) + 1
 
 
 def _filter_channel(values, sos, rate, time_breaks):
@@ -55,7 +41,9 @@ def _filter_channel(values, sos, rate, time_breaks):
 
 def clean_recording(samples: pd.DataFrame) -> pd.DataFrame:
     """Append automatic waveforms and per-channel processing status on the input grid."""
-    rate, time_breaks = _export_grid(samples["time_s"].to_numpy())
+    rate, time_breaks = export_grid(samples["time_s"].to_numpy())
+    if rate / 2 <= ECG_BAND_HZ[1]:
+        raise ValueError("Export grid too slow for the 35 Hz ECG cutoff")
     ecg_filter = signal.butter(4, ECG_BAND_HZ, btype="bandpass", fs=rate, output="sos")
     if 50 < rate / 2:
         notch = signal.iirnotch(50, Q=30, fs=rate)

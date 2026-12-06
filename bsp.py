@@ -7,7 +7,7 @@ import sys
 
 def main(args):
     if args in (["--help"], ["-h"]):
-        print("python bsp.py [load]  -  check raw CSVs and list their row counts")
+        print("python bsp.py [load]  -  validate raw recordings and report channel coverage")
         return 0
     if args not in ([], ["load"]):
         sys.exit("Use python bsp.py to list recordings. See README.md for the redesign stages.")
