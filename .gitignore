@@ -1,7 +1,8 @@
 # Keep measurements, filename mappings and derived participant data local.
 /data/
 /src/*.csv
-/reports/quality_control/
+/reports/
+/config/recordings.csv
 
 # Local Python and notebook state
 .venv/
