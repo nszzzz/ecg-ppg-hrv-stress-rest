@@ -1,0 +1,13 @@
+channel,metric,comparison,n_recordings,mean_delta,median_delta,positive_delta_count
+ecg,mean_rate_bpm,STRESS_minus_REST,5,10.34477,11.15671,5
+ecg,mean_rate_bpm,RECOVERY_minus_STRESS,5,-12.49859,-14.21554,0
+ecg,sdnn_ms,STRESS_minus_REST,5,-13.35627,-9.75279,0
+ecg,sdnn_ms,RECOVERY_minus_STRESS,5,48.47610,50.12176,5
+ecg,rmssd_ms,STRESS_minus_REST,5,-15.18495,-17.29350,0
+ecg,rmssd_ms,RECOVERY_minus_STRESS,5,30.77969,37.10470,5
+ppg,mean_rate_bpm,STRESS_minus_REST,2,9.90738,9.90738,2
+ppg,mean_rate_bpm,RECOVERY_minus_STRESS,2,-11.40093,-11.40093,0
+ppg,sdnn_ms,STRESS_minus_REST,2,-1.81751,-1.81751,1
+ppg,sdnn_ms,RECOVERY_minus_STRESS,2,41.11137,41.11137,2
+ppg,rmssd_ms,STRESS_minus_REST,2,13.06969,13.06969,2
+ppg,rmssd_ms,RECOVERY_minus_STRESS,2,-7.36021,-7.36021,1

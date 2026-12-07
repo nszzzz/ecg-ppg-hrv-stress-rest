@@ -1,0 +1,34 @@
+recording_id,channel,reason,count
+recording_01,ecg,accepted,218
+recording_01,ecg,phase boundary,3
+recording_01,ppg,accepted,218
+recording_01,ppg,phase boundary,2
+recording_02,ecg,accepted,222
+recording_02,ecg,phase boundary,3
+recording_02,ecg,suspicious long interval / possible missed beat,3
+recording_02,ecg,suspicious long interval / possible missed beat | interval outside conservative 300–2000 ms QC range,2
+recording_02,ppg,accepted,239
+recording_02,ppg,phase boundary,1
+recording_02,ppg,phase boundary | interval outside conservative 300–2000 ms QC range,1
+recording_03,ecg,accepted,243
+recording_03,ecg,phase boundary,2
+recording_03,ppg,accepted,234
+recording_03,ppg,phase boundary,3
+recording_03,ppg,suspicious long interval / possible missed beat,1
+recording_03,ppg,suspicious long interval / possible missed beat | interval outside conservative 300–2000 ms QC range,1
+recording_04,ecg,accepted,185
+recording_04,ecg,outside protocol,1
+recording_04,ecg,phase boundary,3
+recording_04,ecg,suspicious short interval / possible false peak,1
+recording_04,ppg,accepted,181
+recording_04,ppg,phase boundary,1
+recording_04,ppg,suspicious long interval / possible missed beat,2
+recording_04,ppg,suspicious short interval / possible false peak,1
+recording_05,ecg,accepted,218
+recording_05,ecg,phase boundary,2
+recording_05,ecg,suspicious long interval / possible missed beat,2
+recording_05,ecg,suspicious short interval / possible false peak | interval outside conservative 300–2000 ms QC range,1
+recording_05,ppg,accepted,222
+recording_05,ppg,phase boundary,2
+recording_05,ppg,suspicious long interval / possible missed beat,4
+recording_05,ppg,suspicious short interval / possible false peak,6
