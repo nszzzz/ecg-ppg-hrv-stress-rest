@@ -4,13 +4,13 @@
 
 ## Protocol and recordings
 
-Rest is [0,60) s, computerized Stroop stress is [60,120) s and recovery is [120,180) s, relative to verified recording start. Stroop stimuli occurred approximately every 0.9 s. Preserve post-protocol samples on the original timeline. The five local CSVs have private original-name mappings in `data/raw/provenance.json` and stable IDs `recording_01` through `recording_05`. All start at zero on a shared 1,000-row/s export grid. Native acquisition rates, intersensor delays, calibration and upstream filter settings remain undocumented. Recording 04 has PPG through 99.589 s. Its ECG continues through recovery.
+Rest is [0,60) s, computerized Stroop stress is [60,120) s and recovery is [120,180) s, relative to verified recording start. Stroop stimuli occurred approximately every 0.9 s. Preserve post-protocol samples on the original timeline. The five available research CSVs are provided separately from this source-code ZIP. Place them in `data/raw/` to run the notebooks. The reviewed example CSVs start at zero on a 1,000-row/s export grid. Their original filenames may be used directly, or anonymized to stable IDs such as `recording_01` (maintain the original-to-new mapping privately). Native acquisition rates, intersensor delays, calibration and upstream filter settings remain undocumented. Recording 04 has PPG through 99.589 s. Its ECG continues through recovery.
 
 ## Repository
 
 | File or directory | Purpose |
 |---|---|
-| `01_cleaning_review.ipynb` | Select signals, inspect four synchronized plots and approve a cleaning version |
+| `01_cleaning_review.ipynb` | Inspect ECG above PPG in synchronized 10-second windows; choose and approve a cleaning version |
 | `02_peak_detection.py` | Detect candidates, prepare biopeaks inputs and initialize an unreviewed decision log |
 | `03_export.py` | Import reviewed peaks, validate consecutive intervals and write the handoff |
 | `workflow_io.py` | Shared source, version, checksum and time-grid checks used by both scripts |
@@ -21,7 +21,7 @@ Rest is [0,60) s, computerized Stroop stress is [60,120) s and recovery is [120,
 | `data/peaks_reviewed/<id>/<version>/` | Human-edited peaks and review decisions |
 | `data/analysis_ready/<id>/<version>/<revision>/` | Interval audit, usable subset and QC snapshot |
 
-Earlier local outputs and review annotations remain in place. Historical implementation files and the previous notebook are preserved privately under `reports/`. Keep data and recovery folders in the study backup. They are ignored by Git.
+Keep local measurements, generated outputs and review annotations in a separate study backup. They are excluded from Git by `.gitignore`; this distribution does not contain the private CSV recordings or any previously reviewed results.
 
 ## Installation and launch
 
@@ -44,15 +44,15 @@ Verified environment versions include NumPy 2.2.4, pandas 2.2.3, SciPy 1.15.2, N
 
 ## 1 · Approve the signals
 
-1. Place an original recording in `data/raw/` using a fresh ID. Compare SHA-256 and byte count with the original, record its mapping in the private manifest and preserve acquisition metadata. Future recordings need the same structure and a verified elapsed-time origin. Rerun the notebook to discover added files.
-2. Select the project kernel and **Run → Run All Cells**. Choose a recording. Use **Previous**, **Next** or the window slider to inspect ten seconds at a time. The four panels show original ECG, selected ECG, reference PPG and selected PPG on the same elapsed-time axis. Each panel has its own amplitude scale. The reference selector shows the upper envelope, acquisition voltage or device pulse waveform.
+1. Extract the project ZIP and place a measurement CSV in `data/raw/` (create the folder if needed). Keep the original file safe. Optionally rename the CSV to a pseudonymous ID and keep a private mapping to the original filename. Future recordings need the same CSV structure and a verified elapsed-time origin. Rerun the first notebook cell to discover additional files.
+2. Select the project kernel and **Run → Run All Cells**. Choose a recording. Use **Previous**, **Next** or the window slider to inspect ten seconds at a time. The default view has **two synchronized plots: selected ECG on top, selected PPG below**, sharing the same 10-second elapsed-time window. Each plot has its own labeled amplitude scale. If needed, use the **Reference** dropdown to show an optional third plot: raw ECG, PPG upper envelope, or the alternating PPG acquisition voltage. References are off by default; they are not interchangeable with the selected signals.
 3. Choose ECG and PPG methods independently. **Device output** defaults to `ECG_Filtre_mV` and `Signal_PPG_V` unchanged. The manufacturer/application processing is unknown. The rapidly alternating `Tension_Brute_PPG_V` and the upper envelope are reference channels. PPG alternatives filter the device pulse waveform.
 4. Inspect all three phases. NeuroKit ECG uses raw ECG, a fifth-order 0.5 Hz high-pass and 50 Hz powerline smoothing. SciPy ECG uses a fourth-order 0.5–35 Hz Butterworth bandpass with a 50 Hz notch (Q=30) when below Nyquist. NeuroKit Elgendi PPG uses a second-order 0.5–8 Hz bandpass; the narrower SciPy comparison uses 0.5–5 Hz. All additional filters operate on full continuous valid runs. Two-second edge margins are flagged; runs of four seconds or less have no filtered interior. Smoother signals can shift a local peak. Compare timing and morphology.
 5. Enter notes and click **Approve & Save**. Copy the version path printed below the button. The button saves the selected waveforms as one version; a missing channel stays missing. Approval applies to the processing choice. Clear notebook outputs before committing or sharing.
 
 ## 2 · Detect peaks and review in biopeaks
 
-Run one command below. Omit the recording ID to process all paired approvals. The scripts use the latest paired cleaning version for each recording. Older single-channel experiments are outside this workflow.
+Run one command below. After all detections finish, biopeaks opens with the first signal and peaks already loaded. Omit the recording ID to work through all paired approvals in filename order, ECG then PPG. The scripts use the latest paired cleaning version for each recording. Older single-channel experiments are outside this workflow.
 
 ```powershell
 .\.venv\Scripts\python.exe 02_peak_detection.py recording_04
@@ -60,6 +60,10 @@ Run one command below. Omit the recording ID to process all paired approvals. Th
 ```
 
 ECG uses NeuroKit2's neurokit R detector; PPG uses Elgendi systolic peaks. Automatic artifact correction is disabled. Missing rows, timestamp breaks and filter edges interrupt detection. Constant spans, spans under ten seconds, detector failures or runs with no peaks are reported for manual inspection. Check the printed directories and the export frequency. Rerunning reuses the verified bundle and preserves review files.
+
+**Automatic queue (default).** The editor displays ECG above PPG, with synchronized 10-second pages. Use **Previous 10 s** / **Next 10 s** or the Left/Right arrow keys to navigate both signals together. Zoom with the toolbar, click the trace and hover over the beat. Press **D** to delete or **A** to add. **Save and next** writes the displayed channel to its version-specific reviewed CSV and opens the next channel. **Save** stays on the channel. **Skip** advances without saving; closing the window stops the queue. Reopening loads existing reviewed CSVs where available. Saving peaks does not complete the quality decision in steps 4–5 below.
+
+**Manual alternative.** Run `python 02_peak_detection.py --detect-only` in the active project environment to prepare inputs without opening an editor. The following three steps apply to standalone file loading.
 
 1. Launch the external editor (on this computer: `.\.venv\Scripts\biopeaks.exe`). Choose ECG and single-file mode. Select **biosignal → load → Custom**. Open `ecg_signal.csv` in the printed automatic folder. Set biosignal column **2**, header rows **1**, delimiter **comma**, and sampling rate to the printed export grid in Hz. Column 1 is the grid position. Missing grid points have empty signal values.
 2. Select **peaks → load** and open the adjacent `ecg_peaks.csv`. Enable **editable**, click the signal plot, zoom and inspect the whole recording. Hover and press **D** to delete or **A** to add a clearly identifiable extremum. To move a point, delete and add it. Keep the continuous timeline; biopeaks segmentation resets the origin.
