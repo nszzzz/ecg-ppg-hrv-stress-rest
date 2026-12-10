@@ -119,16 +119,15 @@ The two tables use the same schema. `recording_id` and `cleaning_version` identi
 
 ## HRV and PRV Analysis
 
-The repository includes an implemented descriptive analysis, a notebook and saved preliminary tables and figures. The current results document `recording_01` through `recording_05`. They do not cover the full local inventory of eleven recordings. To reproduce a particular analysis, first identify the exact export revisions used. Raw recordings and private analysis inputs are excluded from Git.
+The repository includes an implemented descriptive analysis, a notebook and saved preliminary tables and figures. Analyze (`analysis/run_analysis.py` and `analysis/04_analysis.ipynb`). Use the accepted intervals to calculate mean rate, SDNN and RMSSD for each available recording/channel/phase; create quality reports, exploratory phase comparisons, matched-time sensitivity tables and figures. **No source peak or interval files are changed by the analysis.**
 
-**Prepare the handoff.** Copy the selected three-file bundles into `analysis/input/analysis_ready/recording_<id>/<cleaning_version>/<revision>/`, preserving the actual folder names, such as `recording_04`. Keep exactly one selected revision per recording in this input copy. Archive earlier handoffs separately. The analysis reads this directory independently of `data/analysis_ready/` and checks retained rows against the audit and recomputes their durations. The input copy is absent from this checkout. Running the analysis regenerates files in `analysis/results/`; preserve the earlier results if comparing revisions.
+The title `approved_intervals.csv` is inherited from the export workflow: **approved means passed automated plausibility screening**, not final certification of physiological peak accuracy. Although saved reviewed peak CSVs exist, the supplied `review.json` files still describe channels as `unreviewed`. **TODO (peak-review teammate):** Confirm whether both channels were manually inspected and corrected for all 11 recordings, and update the review metadata or describe the actual extent of review. Until then, do not claim a completed beat-by-beat review.
 
-From the project root, install the analysis requirements (including `tabulate` for the quality report), then run the script or open the notebook. The notebook also calls the analysis and displays its outputs.
+Use the shared Python environment from the [Windows setup](#reproducing-the-processing-workflow-on-windows). From the project root, run the script or open the notebook. The notebook also calls the analysis and displays its outputs.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple -r analysis/requirements.txt
 .\.venv\Scripts\python.exe analysis/run_analysis.py
-.\.venv\Scripts\jupyter-lab.exe analysis/analysis.ipynb
+.\.venv\Scripts\jupyter-lab.exe analysis/04_analysis.ipynb
 ```
 
 | Per-recording, per-phase metric | Calculation and interpretation |
@@ -139,15 +138,23 @@ From the project root, install the analysis requirements (including `tabulate` f
 
 The script summarizes **Stress minus Rest** and **Recovery minus Stress** within recordings. **Recovery minus Rest** is a further comparison that can be calculated from the phase table. It also compares ECG and PPG summaries within the same recording and phase. `phase_metrics_all.csv` retains available descriptive metrics, `method_comparison_qc.csv` records screening decisions, and `method_comparison_provisional.csv` retains eligible pairs. The figures and phase differences are exploratory. Formal agreement estimates and participant-level hypothesis tests would require independently verified pairs and an established participant mapping.
 
-### Data Quality and Limitations
+### Results from the current 11 exports
 
-Assess ECG and PPG independently. Noise can hide an R-wave or pulse, and secondary pulse features can cause false PPG detections. In `recording_04`, PPG becomes unavailable at 99.590 s while ECG continues. The analysis flags that recording's PPG for re-review. A missing ECG estimate remains unavailable even if a pulse estimate exists. Retain missing values as missing throughout.
+The current descriptive analysis uses **4,910 automatically accepted intervals from 5,055 audited candidate intervals**, leaving **145 flagged interval records**. This count refers to interval rows across both channels, not participants or seconds.
 
-Inspect the audit and known unreliable periods before treating adjacent saved peaks as consecutive beats. For each phase report usable duration, accepted interval count and the number of adjacent interval pairs contributing to RMSSD. Joining clean stretches across a discarded interval creates a fictitious successive difference. The script avoids that join by checking shared endpoint indices and times.
+Across the 11 recording IDs, **ECG-derived mean heart rate increased from REST to STRESS in all 11**, by an average of approximately **9.24 bpm** (recording-level descriptive mean). The ECG rate then decreased from STRESS to RECOVERY in all 11, by approximately **13.20 bpm on average**. This is compatible with a response to the task, but cannot establish stress causality or control for fixed task order.
 
-For a direct method comparison, use time periods valid in **both** channels. The existing analysis pairs phase summaries and screens coverage (at least 45 s), absolute rate differences (over 20 beats/min), RMSSD differences (over 50 ms) and coverage differences (over 8 s). These preliminary checks do not intersect clean time ranges. Equal coverage can represent different seconds. Resolve discrepancies against the paired waveforms and recompute on matched periods before interpreting agreement.
+The ECG and PPG channels often have similar average rates while showing substantial differences in RMSSD. This matters because a small pulse-timing error can create a large successive-interval difference. The data also contain important quality concerns: recording 04 has no usable PPG recovery intervals and a large ECG–PPG mean-rate mismatch in REST/STRESS; other recordings have RMSSD mismatches or incomplete phase coverage. The complete flag list is available in `analysis/results/method_comparison_qc.csv`. **Do not remove discrepant measurements merely because they are unexpected**; inspect reviewed peaks and original signals where possible, or report unresolved uncertainty.
 
-One-minute epochs capture few slow fluctuations, and missing intervals shorten them further. Interpret SDNN in light of usable duration. RMSSD also depends on correctly identified successive beats. Five-minute norms and conventional frequency-domain interpretations, especially low-frequency power, cannot be transferred directly to these task phases [1], [6], [7].
+**Field note — recording 06:** During collection, the team needed to reposition the PPG sensor several times and observed a noisy ECG trace. In the exported analysis, STRESS has **44.34 s accepted ECG coverage** versus **59.66 s PPG coverage**, and ECG/PPG RMSSD differs by approximately **74.87 ms**, although their mean rates differ by less than 1 bpm. The cleaned waveforms from **75–85 s** also show a visibly noisy ECG and more recognizable PPG pulse peaks. These are screening and visual observations, not proof of a particular cause. The two figures and their interpretation are included in [Results and Interpretation](RESULTS_AND_INTERPRETATION.md#recording-06-a-closer-look). Avoid including identifying participant details in a public repository.
+
+The main analysis compares the same named phases but the accepted ECG and PPG intervals may cover different seconds. The extra matched-time analysis retains only complete accepted intervals within time ranges covered by both channels, which is an important sensitivity check but not a substitute for confirming hardware synchronization and reliable peak annotations.
+
+We do not report diagnostic sensitivity, clinical cutoffs, p-values, or formal Bland–Altman limits in this exploratory dataset.
+
+For a fuller explanation of the numbers, plots, formulas and limitations, see **[Results and Interpretation](RESULTS_AND_INTERPRETATION.md)**. This document is intended as a guide for the academic report and for anyone exploring the repository.
+
+One-minute epochs capture few slow fluctuations, RMSSD also depended on correctly identified successive beats. Five-minute norms and conventional frequency-domain interpretations, especially low-frequency power, cannot be transferred directly to these task phases [1], [6], [7].
 
 ## Repository structure
 
@@ -156,7 +163,7 @@ One-minute epochs capture few slow fluctuations, and missing intervals shorten t
 02_peak_detection.py      Candidate detection and paired biopeaks editing
 03_export.py              Interval construction, screening and revisioned export
 workflow_io.py            Shared recording selection, file integrity and grid checks
-requirements.txt          Hash-pinned Windows preprocessing environment
+requirements.txt          Hash-pinned Windows environment for preprocessing and analysis
 .gitignore                Excludes local data, reports, analysis inputs and environment
 README.md                 Protocol, processing and handoff guide
 data/                     Private local working data
@@ -166,18 +173,11 @@ data/                     Private local working data
   peaks_reviewed/         Saved peak lists and channel-specific exclusions
   analysis_ready/         Audit, screened intervals and quality by ID/version/revision
 analysis/
-  README.md               Preliminary analysis handoff notes
-  requirements.txt        Analysis and reporting dependencies
   run_analysis.py         Reproducible descriptive calculations
-  analysis.ipynb          Interactive walkthrough and figures
-  input/analysis_ready/   Expected private copy of selected revisions (create locally)
+  04_analysis.ipynb       Interactive walkthrough and figures
   results/                Saved tables, figures and quality interpretation notes
 reports/                  Local historical preprocessing and quality-control material
 ```
-
-## BSP course documentation
-
-The project's course notes call for a group measurement protocol, a review of 5–10 research publications, documented processing decisions and meaningful Git history. Code and documentation account for 15 points. The report (25 points, maximum 20 pages) should include objectives, literature, protocol, dataset, methods, results and statistics, discussion, conclusions, references and the repository link. Every team member participates in the presentation (10 points, at most 10 minutes). The recorded guidance suggests 10–15 measurements in at least two groups or at least ten participants with three recordings each. Confirm the suitability of the continuous, within-recording design with the instructor. Three phases constitute one measurement.
 
 ## References
 

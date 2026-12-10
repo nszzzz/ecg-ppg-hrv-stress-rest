@@ -1,4 +1,9 @@
-"""Reproducible, conservative ECG/PPG interval analysis."""
+"""BSP ECG/PPG exploratory analysis for all available recording exports.
+
+Usage: python analysis/run_analysis.py
+Reads interval exports directly from data/analysis_ready.
+Never writes to approved_intervals.csv or interval_audit.csv.
+"""
 from pathlib import Path
 import json
 import numpy as np
@@ -7,135 +12,187 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-BASE = Path(__file__).resolve().parent
-INPUT = BASE / 'input' / 'analysis_ready'
-OUTPUT = BASE / 'results'
-OUTPUT.mkdir(exist_ok=True)
-PHASES = {'REST':(0,60),'STRESS':(60,120),'RECOVERY':(120,180)}
-MIN_COVERAGE = 45.0  # pragmatic QC screen, not validated physiological cutoff
-MAX_HR_DISCREPANCY = 20.0  # screening flag only, not a medical cutoff
+BASE=Path(__file__).resolve().parent
+INPUT=BASE.parent/'data'/'analysis_ready'
+OUTPUT=BASE/'results'
+PHASES=['REST','STRESS','RECOVERY']
+PHASE_RANGE={'REST':(0,60),'STRESS':(60,120),'RECOVERY':(120,180)}
+MIN_COVERAGE=45.0  # advisory 75% of each phase; NOT a clinical threshold
+MAX_RATE_DIFF=20.0 # advisory bpm difference; NOT a clinical threshold
+MAX_RMSSD_DIFF=50.0 # advisory difference in ms; NOT a clinical threshold
+MAX_COVERAGE_DIFF=8.0 # advisory seconds mismatch
 
-def load():
-    all_usable=[]; all_audit=[]; qualities=[]
+
+def load_exports():
+    accepted=[]; audits=[]; inventory=[]
     for folder in sorted(INPUT.glob('recording_*')):
-        revisions=list(folder.glob('*/*/approved_intervals.csv'))
-        if len(revisions)!=1:
-            raise ValueError(f'Expected one revision for {folder.name}, found {len(revisions)}; choose explicitly before analysis.')
-        p=revisions[0]; a=p.with_name('interval_audit.csv'); q=p.with_name('quality.json')
-        if not a.exists() or not q.exists(): raise FileNotFoundError(f'Missing audit/quality for {p}')
-        approved=pd.read_csv(p); audit=pd.read_csv(a); qual=json.loads(q.read_text())
-        for df in (approved,audit):
-            if not (df['recording_id']==folder.name).all(): raise ValueError('Recording identifier mismatch')
-            if 'usable' not in df: raise ValueError('Missing usable column')
-        if not approved['usable'].astype(bool).all(): raise ValueError('Approved subset includes unusable interval')
+        exports=sorted(folder.glob('*/*/approved_intervals.csv'))
+        if len(exports)!=1:
+            raise ValueError(f'{folder.name}: expected exactly one export revision, got {len(exports)}')
+        p=exports[0]; a=p.with_name('interval_audit.csv'); q=p.with_name('quality.json')
+        if not (a.exists() and q.exists()):raise ValueError(f'{folder.name}: missing audit or quality report')
+        d=pd.read_csv(p); audit=pd.read_csv(a); quality=json.loads(q.read_text(encoding='utf-8'))
         columns=['recording_id','channel','start_index','end_index','start_s','end_s','duration_ms','phase']
-        source=audit[audit.usable==True][columns].sort_values(columns).reset_index(drop=True)
-        subset=approved[columns].sort_values(columns).reset_index(drop=True)
-        if not source.equals(subset):raise ValueError(f'Approved not identical to audited usable subset: {folder.name}')
-        if not np.allclose((approved.end_s-approved.start_s)*1000, approved.duration_ms,rtol=0,atol=.01):raise ValueError('Bad duration')
-        qualities.append({'recording_id':folder.name,'QC_type':qual.get('interval_validation'),'ecg_report':qual.get('channels',{}).get('ecg',{}).get('status'), 'ppg_report':qual.get('channels',{}).get('ppg',{}).get('status')})
-        all_usable.append(approved);all_audit.append(audit)
-    if not all_usable: raise FileNotFoundError(f'No input data under {INPUT}')
-    return pd.concat(all_usable,ignore_index=True),pd.concat(all_audit,ignore_index=True),pd.DataFrame(qualities)
+        for table in (d,audit):
+            if not set(columns+['usable']).issubset(table.columns):raise ValueError(f'Missing columns in {p}')
+            if not (table.recording_id==folder.name).all():raise ValueError(f'{folder.name}: record ID mismatch')
+        if not d.usable.astype(bool).all():raise ValueError(f'{folder.name}: accepted contains unusable rows')
+        audit_good=audit.loc[audit.usable.astype(bool),columns].sort_values(columns).reset_index(drop=True)
+        accepted_good=d[columns].sort_values(columns).reset_index(drop=True)
+        pd.testing.assert_frame_equal(audit_good,accepted_good,check_dtype=False,check_exact=False,atol=1e-8)
+        if not np.allclose((d.end_s-d.start_s)*1000,d.duration_ms,rtol=0,atol=0.01):raise ValueError(f'{folder.name}: duration mismatch')
+        if not d.phase.isin(PHASES).all():raise ValueError(f'{folder.name}: invalid accepted phase')
+        inventory.append({'recording_id':folder.name,'cleaning_version':p.parent.parent.name,'revision':p.parent.name,
+                          'accepted_intervals':len(d),'audit_rows':len(audit),'excluded_intervals':len(audit)-len(d),
+                          'validation':quality.get('interval_validation','unspecified'),
+                          'ecg_export_status':quality.get('channels',{}).get('ecg',{}).get('status'),
+                          'ppg_export_status':quality.get('channels',{}).get('ppg',{}).get('status')})
+        accepted.append(d);audits.append(audit)
+    if not accepted:raise ValueError(f'No recording exports found in {INPUT}. Run 03_export.py first.')
+    return pd.concat(accepted,ignore_index=True),pd.concat(audits,ignore_index=True),pd.DataFrame(inventory)
 
-def summary(d):
-    records=[]
-    for (rid,channel,phase),g in d.groupby(['recording_id','channel','phase']):
+
+def metric_table(d,kind='all'):
+    rows=[]
+    for (rid,ch,phase),g in d.groupby(['recording_id','channel','phase']):
         if phase not in PHASES:continue
         g=g.sort_values(['start_s','end_s']).reset_index(drop=True)
-        durations=g.duration_ms.to_numpy(dtype=float)
-        good=np.isfinite(durations)&(durations>0)
-        g=g.loc[good].reset_index(drop=True);durations=durations[good]
-        if not len(g):continue
-        # Consecutive ORIGINAL peaks only. A removed beat/interval must never bridge RMSSD.
-        consecutive=(g.start_index.to_numpy()[1:]==g.end_index.to_numpy()[:-1]) & (np.abs(g.start_s.to_numpy()[1:]-g.end_s.to_numpy()[:-1])<.002)
-        diffs=np.diff(durations)[consecutive]
-        coverage=float(durations.sum()/1000.) # used time, never extend across discarded intervals
-        start,end=PHASES[phase]
-        records.append(dict(recording_id=rid,channel=channel,phase=phase,intervals=len(durations),
-                            coverage_s=coverage,coverage_fraction=coverage/(end-start),
-                            mean_rate_bpm=float(60000/durations.mean()),
-                            sdnn_ms=float(np.std(durations,ddof=1)) if len(durations)>1 else np.nan,
-                            rmssd_ms=float(np.sqrt(np.mean(diffs**2))) if len(diffs) else np.nan,
-                            rmssd_pairs=int(len(diffs)),
-                            has_sufficient_coverage=coverage>=MIN_COVERAGE))
-    return pd.DataFrame(records)
+        x=g.duration_ms.to_numpy(dtype=float)
+        if len(x)==0:continue
+        # Consecutive INTERVALS must share the same peak index and timestamp.
+        consecutive=((g.start_index.to_numpy()[1:]==g.end_index.to_numpy()[:-1]) &
+                     (np.abs(g.start_s.to_numpy()[1:]-g.end_s.to_numpy()[:-1])<.0015))
+        changes=np.diff(x)[consecutive]
+        coverage=x.sum()/1000
+        rows.append(dict(recording_id=rid,channel=ch,phase=phase,intervals=len(x),
+                         coverage_s=float(coverage),coverage_percent=float(coverage/60*100),
+                         mean_rate_bpm=float(60000/x.mean()),
+                         sdnn_ms=float(x.std(ddof=1)) if len(x)>1 else np.nan,
+                         rmssd_ms=float(np.sqrt(np.mean(changes**2))) if len(changes)>0 else np.nan,
+                         rmssd_pairs=int(len(changes)),metric_dataset=kind))
+    return pd.DataFrame(rows)
+
+
+def matched_intervals(d):
+    """Retain only complete accepted intervals covered continuously by accepted intervals of OTHER channel.
+
+    This is stricter than comparing separate 60-second phase aggregates; it is NOT
+    confirmation that the beats have been manually checked or that true clocks are aligned.
+    """
+    chunks=[]
+    for (rid,phase),both in d.groupby(['recording_id','phase']):
+        for ch,other in (('ecg','ppg'),('ppg','ecg')):
+            current=both[both.channel==ch].sort_values('start_s')
+            target=both[both.channel==other].sort_values('start_s')
+            if current.empty or target.empty:continue
+            # Merge only adjacent or overlapping accepted intervals; never bridge bad segments.
+            blocks=[]
+            for s,e in zip(target.start_s,target.end_s):
+                if blocks and s<=blocks[-1][1]+0.000001:blocks[-1][1]=max(blocks[-1][1],e)
+                else:blocks.append([s,e])
+            keep=np.array([any(s>=lo-0.000001 and e<=hi+0.000001 for lo,hi in blocks)
+                           for s,e in zip(current.start_s,current.end_s)],dtype=bool)
+            if keep.any(): chunks.append(current.loc[keep].copy())
+    return pd.concat(chunks,ignore_index=True) if chunks else d.iloc[:0].copy()
+
+
+def compare_methods(metrics,full_ids):
+    keys=['recording_id','phase']
+    ecg=metrics[metrics.channel=='ecg'].set_index(keys)
+    ppg=metrics[metrics.channel=='ppg'].set_index(keys)
+    cols=['coverage_s','intervals','mean_rate_bpm','sdnn_ms','rmssd_ms','rmssd_pairs']
+    paired=ecg[cols].join(ppg[cols],how='outer',lsuffix='_ecg',rsuffix='_ppg').reset_index()
+    for metric,field in [('rate','mean_rate_bpm'),('sdnn','sdnn_ms'),('rmssd','rmssd_ms')]:
+        paired[f'{metric}_difference_ppg_minus_ecg']=paired[f'{field}_ppg']-paired[f'{field}_ecg']
+    notes=[]
+    for _,r in paired.iterrows():
+        issues=[]
+        e,p=r.coverage_s_ecg,r.coverage_s_ppg
+        if pd.isna(e):issues.append('ECG_MISSING')
+        if pd.isna(p):issues.append('PPG_MISSING')
+        if pd.notna(e) and e<MIN_COVERAGE:issues.append('ECG_LOW_COVERAGE')
+        if pd.notna(p) and p<MIN_COVERAGE:issues.append('PPG_LOW_COVERAGE')
+        if pd.notna(e) and pd.notna(p) and abs(e-p)>MAX_COVERAGE_DIFF:issues.append('COVERAGE_MISMATCH')
+        if pd.notna(r.rate_difference_ppg_minus_ecg) and abs(r.rate_difference_ppg_minus_ecg)>MAX_RATE_DIFF:issues.append('RATE_DIFFERENCE_REVIEW')
+        if pd.notna(r.rmssd_difference_ppg_minus_ecg) and abs(r.rmssd_difference_ppg_minus_ecg)>MAX_RMSSD_DIFF:issues.append('RMSSD_DIFFERENCE_REVIEW')
+        notes.append('; '.join(issues) if issues else 'NONE')
+    paired['qc_flags']=notes
+    paired['provisional_complete_pair']=paired.qc_flags.eq('NONE')
+    return paired
+
+
+def phase_changes(stats):
+    rows=[]
+    for ch in ['ecg','ppg']:
+        subset=stats[stats.channel==ch]
+        for metric in ['mean_rate_bpm','sdnn_ms','rmssd_ms']:
+            pivot=subset.pivot(index='recording_id',columns='phase',values=metric)
+            for first,last in [('REST','STRESS'),('STRESS','RECOVERY'),('REST','RECOVERY')]:
+                if not {first,last}.issubset(pivot.columns):continue
+                differences=(pivot[last]-pivot[first]).dropna()
+                if differences.empty:continue
+                for rid,val in differences.items():
+                    rows.append(dict(channel=ch,metric=metric,comparison=f'{last}_minus_{first}',recording_id=rid,delta=float(val)))
+    return pd.DataFrame(rows)
+
+
+def plots(stats,paired,changes):
+    fig,ax=plt.subplots(figsize=(9,5))
+    for rid,g in stats[(stats.channel=='ecg')&(stats.coverage_s>=MIN_COVERAGE)].groupby('recording_id'):
+        w=g.set_index('phase').reindex(PHASES)
+        ax.plot(PHASES,w.mean_rate_bpm,marker='o',label=rid)
+    ax.set(title='ECG mean rate by experimental phase — preliminary',ylabel='Mean heart rate (bpm)')
+    ax.legend(ncol=3,fontsize=8);fig.tight_layout();fig.savefig(OUTPUT/'fig_01_ecg_mean_rate.png',dpi=180);plt.close(fig)
+    for metric in ['sdnn_ms','rmssd_ms']:
+        fig,ax=plt.subplots(figsize=(8,5))
+        for ch in ['ecg','ppg']:
+            good=stats[(stats.channel==ch)&(stats.coverage_s>=MIN_COVERAGE)]
+            grouped=good.groupby('phase')[metric].median().reindex(PHASES)
+            ax.plot(PHASES,grouped,marker='o',label=f'{ch.upper()} (median; variable n)')
+        ax.set(title=f'{metric.upper()} by phase — exploratory only',ylabel='ms');ax.legend()
+        fig.tight_layout();fig.savefig(OUTPUT/f'fig_02_{metric}_medians.png',dpi=180);plt.close(fig)
+    for metric in ['rate','rmssd']:
+        y=paired[f'{metric}_difference_ppg_minus_ecg']
+        fig,ax=plt.subplots(figsize=(8,5))
+        for phase in PHASES:
+            pts=paired[paired.phase==phase]
+            ax.scatter(pts.recording_id,pts[f'{metric}_difference_ppg_minus_ecg'],label=phase)
+        ax.axhline(0,ls='--',linewidth=1)
+        ax.tick_params(axis='x',labelrotation=50)
+        ax.set(title=f'PPG − ECG {metric.upper()} differences (flagged values retained)',ylabel='bpm' if metric=='rate' else 'ms')
+        ax.legend();fig.tight_layout();fig.savefig(OUTPUT/f'fig_03_{metric}_difference.png',dpi=180);plt.close(fig)
+
 
 def main():
-    d,a,q=load()
-    print('Loaded',d.recording_id.nunique(),'recordings,',len(d),'accepted intervals,',len(a),'audited rows')
-    a.assign(reason=a.exclusion_reason.fillna('accepted')).groupby(['recording_id','channel','reason']).size().rename('count').reset_index().to_csv(OUTPUT/'audit_reason_counts.csv',index=False)
-    q.to_csv(OUTPUT/'quality_sources.csv',index=False)
-    stats=summary(d)
-    keys=['recording_id','phase'];e=stats[stats.channel=='ecg'].set_index(keys);p=stats[stats.channel=='ppg'].set_index(keys)
-    paired=e[['mean_rate_bpm','sdnn_ms','rmssd_ms','coverage_s','intervals']].join(
-        p[['mean_rate_bpm','sdnn_ms','rmssd_ms','coverage_s','intervals']],lsuffix='_ecg',rsuffix='_ppg',how='outer').reset_index()
-    paired['mean_rate_difference_bpm']=paired.mean_rate_bpm_ppg-paired.mean_rate_bpm_ecg
-    paired['sdnn_difference_ms']=paired.sdnn_ms_ppg-paired.sdnn_ms_ecg
-    paired['rmssd_difference_ms']=paired.rmssd_ms_ppg-paired.rmssd_ms_ecg
-    paired['screen_flag']=np.where(paired.coverage_s_ppg.isna(),'PPG_MISSING',np.where(paired.coverage_s_ppg<MIN_COVERAGE,'PPG_LOW_COVERAGE',np.where(abs(paired.mean_rate_difference_bpm)>MAX_HR_DISCREPANCY,'PPG_RATE_MISMATCH','NONE')))
-    
-    # Further QC screens reveal differences that should be manually inspected.
-    mask=(paired.screen_flag=='NONE') & (abs(paired.rmssd_difference_ms)>50)
-    paired.loc[mask,'screen_flag']='PPG_RMSSD_DIVERGENCE_REVIEW'
-    mask=(paired.screen_flag=='NONE') & (abs(paired.coverage_s_ppg-paired.coverage_s_ecg)>8)
-    paired.loc[mask,'screen_flag']='ECG_PPG_COVERAGE_MISMATCH_REVIEW'
-    
-    # Recording 04 PPG has anomalous peak count and incomplete capture; all its PPG phases need re-review.
-    paired.loc[paired.recording_id=='recording_04','screen_flag']='REVIEW_RECORDING_04_PPG'
-    paired['eligible_for_provisional_method_comparison']=(paired.screen_flag=='NONE')&(paired.coverage_s_ecg>=MIN_COVERAGE)
-    stats=stats.merge(paired[['recording_id','phase','screen_flag','eligible_for_provisional_method_comparison']],on=keys,how='left')
+    OUTPUT.mkdir(parents=True,exist_ok=True)
+    d,a,inventory=load_exports()
+    inventory.to_csv(OUTPUT/'recording_inventory.csv',index=False)
+    reasons=a.assign(reason=a.exclusion_reason.fillna('accepted'))
+    reasons.groupby(['recording_id','channel','reason']).size().rename('n').reset_index().to_csv(OUTPUT/'interval_audit_reasons.csv',index=False)
+    stats=metric_table(d)
     stats.to_csv(OUTPUT/'phase_metrics_all.csv',index=False,float_format='%.5f')
+    paired=compare_methods(stats,inventory.recording_id.tolist())
     paired.to_csv(OUTPUT/'method_comparison_qc.csv',index=False,float_format='%.5f')
-    valid=paired[paired.eligible_for_provisional_method_comparison].copy()
-    valid.to_csv(OUTPUT/'method_comparison_provisional.csv',index=False,float_format='%.5f')
-    
-    # Phase comparison: paired within recording, not one row per beat.
-    comparisons=[]
-    for channel in ['ecg','ppg']:
-        clean=stats[(stats.channel==channel)&stats.has_sufficient_coverage].copy()
-        if channel=='ppg':clean=clean[clean.screen_flag=='NONE']
-        for metric in ['mean_rate_bpm','sdnn_ms','rmssd_ms']:
-            wide=clean.pivot(index='recording_id',columns='phase',values=metric)
-            if 'REST' in wide and 'STRESS' in wide:
-                delta=(wide.STRESS-wide.REST).dropna()
-                comparisons.append({'channel':channel,'metric':metric,'comparison':'STRESS_minus_REST','n_recordings':len(delta),'mean_delta':delta.mean(),'median_delta':delta.median(),'positive_delta_count':int((delta>0).sum())})
-            if 'STRESS' in wide and 'RECOVERY' in wide:
-                delta=(wide.RECOVERY-wide.STRESS).dropna()
-                comparisons.append({'channel':channel,'metric':metric,'comparison':'RECOVERY_minus_STRESS','n_recordings':len(delta),'mean_delta':delta.mean(),'median_delta':delta.median(),'positive_delta_count':int((delta>0).sum())})
-    pd.DataFrame(comparisons).to_csv(OUTPUT/'phase_changes_descriptive.csv',index=False,float_format='%.5f')
+    matched=matched_intervals(d)
+    matched_stats=metric_table(matched,'matched_accepted_time')
+    matched_stats.to_csv(OUTPUT/'phase_metrics_matched_windows.csv',index=False,float_format='%.5f')
+    matched_pairs=compare_methods(matched_stats,inventory.recording_id.tolist()) if not matched_stats.empty else pd.DataFrame()
+    matched_pairs.to_csv(OUTPUT/'method_comparison_matched_windows.csv',index=False,float_format='%.5f')
+    changes=phase_changes(stats)
+    changes.to_csv(OUTPUT/'phase_changes_per_recording.csv',index=False,float_format='%.5f')
+    phase_summary=changes.groupby(['channel','metric','comparison']).delta.agg(n_recordings='count',mean_delta='mean',median_delta='median',positive_count=lambda x:(x>0).sum()).reset_index()
+    phase_summary.to_csv(OUTPUT/'phase_change_summary.csv',index=False,float_format='%.5f')
+    plots(stats,paired,changes)
+    ecg_hr=phase_summary[(phase_summary.channel=='ecg')&(phase_summary.metric=='mean_rate_bpm')&(phase_summary.comparison=='STRESS_minus_REST')]
+    result=ecg_hr.iloc[0] if not ecg_hr.empty else None
+    summary_line=(f"ECG stress minus rest: mean {result.mean_delta:+.2f} bpm across {int(result.n_recordings)} recording IDs; {int(result.positive_count)} increased." if result is not None else 'Insufficient ECG phase pairs to calculate stress minus rest.')
+   
+    print(f'Loaded {len(inventory)} recordings.')
+    print(f'Accepted intervals: {len(d)} out of {len(a)}')
+    print(summary_line)
 
-    # Figure 1: ECG HR/phase with each recording as its own trajectory.
-    fig,ax=plt.subplots(figsize=(8,4.7))
-    for rid,g in stats[(stats.channel=='ecg')&stats.has_sufficient_coverage].groupby('recording_id'):
-        g=g.set_index('phase').reindex(PHASES)
-        ax.plot(list(PHASES),g.mean_rate_bpm,marker='o',label=rid)
-    ax.set(title='ECG-derived mean heart rate by phase (preliminary)',ylabel='Mean heart rate (beats/min)',xlabel='Phase');ax.legend(fontsize=8);fig.tight_layout();fig.savefig(OUTPUT/'ecg_mean_heart_rate.png',dpi=180);plt.close(fig)
-    
-    # Figure 2: SDNN and RMSSD values, separated by sensor, with QC exclusion for PPG 04.
-    fig,axes=plt.subplots(1,2,figsize=(11,4.5))
-    for ax,metric in zip(axes,['sdnn_ms','rmssd_ms']):
-        for channel in ['ecg','ppg']:
-            sample=stats[(stats.channel==channel)&stats.has_sufficient_coverage]
-            if channel=='ppg':sample=sample[sample.screen_flag=='NONE']
-            med=sample.groupby('phase')[metric].median().reindex(PHASES)
-            ax.plot(list(PHASES),med,marker='o',label=f'{channel.upper()} median')
-        ax.set(title=metric.replace('_ms','').upper()+' (descriptive medians)',ylabel='Milliseconds',xlabel='Phase');ax.legend(fontsize=8)
-    fig.tight_layout();fig.savefig(OUTPUT/'variability_phase_medians.png',dpi=180);plt.close(fig)
-    
-    # Figure 3: agreement visualization only for provisional comparable recordings.
-    fig,axes=plt.subplots(1,2,figsize=(10,4.5))
-    for ax,metric in zip(axes,['sdnn','rmssd']):
-        x=valid[f'{metric}_ms_ecg'];y=valid[f'{metric}_ms_ppg'];z=(x+y)/2
-        for phase in PHASES:
-            sub=valid[valid.phase==phase]
-            ax.scatter((sub[f'{metric}_ms_ecg']+sub[f'{metric}_ms_ppg'])/2,sub[f'{metric}_ms_ppg']-sub[f'{metric}_ms_ecg'],label=phase)
-        ax.axhline(0,color='gray',linestyle='--',linewidth=1)
-        ax.set(title=f'{metric.upper()} differences (exploratory)',xlabel='Mean of ECG and PPG (ms)',ylabel='PPG – ECG (ms)')
-    axes[0].legend(fontsize=8);fig.tight_layout();fig.savefig(OUTPUT/'ecg_ppg_differences_exploratory.png',dpi=180);plt.close(fig)
-    report=f'''# Analysis quality and interpretation notes\n\n- Dataset: {d.recording_id.nunique()} recording IDs. Confirm whether these correspond to distinct participants before inferential analysis.\n- Phases: REST [0,60), STRESS [60,120), RECOVERY [120,180) seconds.\n- Inputs: only `approved_intervals.csv` matched exactly against usable rows in `interval_audit.csv`, with matching quality JSON. This does **not** mean that manual beat review is conclusively certified.\n- Rates use `60000 / mean(interval_ms)`; SDNN uses sample standard deviation; RMSSD uses only adjacent retained intervals sharing a reviewed peak (no bridging excluded intervals).\n- Coverage threshold {MIN_COVERAGE:g}/60 s and rate discrepancy threshold {MAX_HR_DISCREPANCY:g} beats/min are exploratory quality screens, not validated medical criteria.\n- Recording 04 PPG is excluded from provisional ECG–PPG comparison pending beat re-review; its capture ends partway through STRESS and has no RECOVERY. Raw numbers remain visible in `phase_metrics_all.csv`.\n- IMPORTANT: 60-second HRV epochs are ultra-short-term, not conventional five-minute short-term records. SDNN and RMSSD estimates may be less reliable and cannot be treated as equivalent to five-minute norms.\n- Comparisons are descriptive only. No p-values or claims about stress biomarkers; protocol order, breathing, artifacts, participant IDs, and missing data require confirmation.\n- Figures showing ECG–PPG difference are exploratory, **not** evidence of validated method agreement. Bland–Altman limits and bias need enough independently validated paired observations.\n- Source CSV files are unchanged. Fix errors in upstream peak review and export a new version, then rerun the analysis.\n\n## QC screens by recording/phase\n\n{paired[['recording_id','phase','coverage_s_ecg','coverage_s_ppg','mean_rate_difference_bpm','screen_flag']].round(2).to_markdown(index=False)}\n'''
-    (OUTPUT/'QUALITY_AND_INTERPRETATION.md').write_text(report,encoding='utf-8')
-    print('\nQC:',paired.screen_flag.value_counts().to_dict());print('Outputs:',OUTPUT)
-    return stats,paired
+    print('QC flags:', paired.qc_flags.value_counts().to_dict())
+
+    return stats, paired
 
 if __name__=='__main__':main()
