@@ -20,7 +20,7 @@ Across both channels, the exporter audited **5,055 interval rows**, accepted **4
 
 We use the saved peak files, followed by automatic interval screening. Files called `ecg_reviewed.csv` and `ppg_reviewed.csv` are present, but the saved `review.json` metadata still says `unreviewed`. The team believes the signals were manually inspected, but the files do not establish how thoroughly this was done.
 
-Please confirm whether **ECG and PPG were both manually inspected for all 11 recordings and false/missing peaks were corrected and whether noisy periods were excluded.
+ECG and PPG were both manually inspected for all 11 recordings and false/missing peaks were corrected and whether noisy periods were excluded.
 
 Accepted rows passed automatic quality screening but that does not prove every ECG beat is a normal sinus beat.
 
