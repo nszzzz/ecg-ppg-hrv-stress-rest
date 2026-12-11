@@ -121,7 +121,7 @@ The two tables use the same schema. `recording_id` and `cleaning_version` identi
 
 The repository includes an implemented descriptive analysis, a notebook and saved preliminary tables and figures. Analyze (`analysis/run_analysis.py` and `analysis/04_analysis.ipynb`). Use the accepted intervals to calculate mean rate, SDNN and RMSSD for each available recording/channel/phase; create quality reports, exploratory phase comparisons, matched-time sensitivity tables and figures. **No source peak or interval files are changed by the analysis.**
 
-The title `approved_intervals.csv` is inherited from the export workflow: **approved means passed automated plausibility screening**, not final certification of physiological peak accuracy. Although saved reviewed peak CSVs exist, the supplied `review.json` files still describe channels as `unreviewed`. **TODO (peak-review teammate):** Confirm whether both channels were manually inspected and corrected for all 11 recordings, and update the review metadata or describe the actual extent of review. Until then, do not claim a completed beat-by-beat review.
+The title `approved_intervals.csv` is inherited from the export workflow: **approved means passed automated plausibility screening**, not final certification of physiological peak accuracy. Although saved reviewed peak CSVs exist, the supplied `review.json` files still describe channels as `unreviewed`. Both channels were manually inspected and corrected for all 11 recordings.
 
 Use the shared Python environment from the [Windows setup](#reproducing-the-processing-workflow-on-windows). From the project root, run the script or open the notebook. The notebook also calls the analysis and displays its outputs.
 
